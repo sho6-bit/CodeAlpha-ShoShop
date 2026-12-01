@@ -37,6 +37,7 @@ database.exec(`
         description_en TEXT NOT NULL,
         highlights_id TEXT NOT NULL,
         highlights_en TEXT NOT NULL,
+        stock INTEGER NOT NULL DEFAULT 25 CHECK (stock >= 0),
         created_at TEXT NOT NULL
     );
 
@@ -47,6 +48,7 @@ database.exec(`
         email TEXT NOT NULL COLLATE NOCASE UNIQUE,
         password_salt TEXT NOT NULL,
         password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
         created_at TEXT NOT NULL
     );
 
@@ -104,6 +106,14 @@ addColumnIfMissing("orders", "completed_at", "TEXT");
 addColumnIfMissing("orders", "courier", "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing("orders", "tracking_number", "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing("orders", "estimated_delivery_at", "TEXT");
+addColumnIfMissing("products", "stock", "INTEGER NOT NULL DEFAULT 25");
+addColumnIfMissing("users", "role", "TEXT NOT NULL DEFAULT 'customer'");
+
+const adminEmails = new Set((process.env.SHO_SHOP_ADMIN_EMAILS || "")
+    .split(",").map(email => email.trim().toLowerCase()).filter(Boolean));
+for (const email of adminEmails) {
+    database.prepare("UPDATE users SET role = 'admin' WHERE email = ?").run(email);
+}
 
 function migrateLegacyOrderStatuses() {
     // In the original checkout flow, "received" meant that Sho Shop had
@@ -309,12 +319,22 @@ function getAuthenticatedUser(request) {
 
     const tokenHash = createHash("sha256").update(token).digest("hex");
     const session = database.prepare(`
-        SELECT users.id, users.name, users.phone, users.email
+        SELECT users.id, users.name, users.phone, users.email, users.role
         FROM sessions
         JOIN users ON users.id = sessions.user_id
         WHERE sessions.token_hash = ? AND sessions.expires_at > ?
     `).get(tokenHash, new Date().toISOString());
     return session || null;
+}
+
+function requireAdminUser(request, response) {
+    const user = requireAuthenticatedUser(request, response);
+    if (!user) return null;
+    if (user.role !== "admin") {
+        response.status(403).json({ error: "Seller access is required." });
+        return null;
+    }
+    return user;
 }
 
 function setSessionCookie(response, token, request) {
@@ -390,15 +410,16 @@ function createUser(request, response) {
     const createdAt = new Date().toISOString();
     database.exec("BEGIN IMMEDIATE");
     try {
+        const role = adminEmails.has(email) ? "admin" : "customer";
         const result = database.prepare(`
-            INSERT INTO users (name, phone, email, password_salt, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        `).run(name, phone, email, salt, passwordHash, createdAt);
+            INSERT INTO users (name, phone, email, password_salt, password_hash, role, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(name, phone, email, salt, passwordHash, role, createdAt);
         const userId = Number(result.lastInsertRowid);
         const token = createSession(userId);
         database.exec("COMMIT");
         setSessionCookie(response, token, request);
-        response.status(201).json({ user: { id: userId, name, phone, email } });
+        response.status(201).json({ user: { id: userId, name, phone, email, role } });
     } catch (error) {
         database.exec("ROLLBACK");
         if (String(error.message).includes("users.email")) {
@@ -413,7 +434,7 @@ function loginUser(request, response) {
     const email = normalizeText(request.body.email, 254).toLowerCase();
     const password = typeof request.body.password === "string" ? request.body.password : "";
     const user = database.prepare(`
-        SELECT id, name, phone, email, password_salt, password_hash
+        SELECT id, name, phone, email, role, password_salt, password_hash
         FROM users WHERE email = ?
     `).get(email);
 
@@ -431,12 +452,12 @@ function loginUser(request, response) {
 
     const token = createSession(user.id);
     setSessionCookie(response, token, request);
-    response.json({ user: { id: user.id, name: user.name, phone: user.phone, email: user.email } });
+    response.json({ user: { id: user.id, name: user.name, phone: user.phone, email: user.email, role: user.role } });
 }
 
 function getProducts() {
     return database.prepare(`
-        SELECT id, brand, name, label, size, category, price, badge, art, packaging,
+        SELECT id, brand, name, label, size, category, price, badge, art, packaging, stock,
             description_id AS descriptionId, description_en AS descriptionEn,
             highlights_id AS highlightsId, highlights_en AS highlightsEn
         FROM products
@@ -513,26 +534,32 @@ function createOrder(request, response) {
         return;
     }
     const validated = validateOrderBody(request.body);
-    const items = [];
-    let subtotal = 0;
-
-    for (const [productId, quantity] of validated.quantities) {
-        const product = database.prepare("SELECT id, name, price FROM products WHERE id = ?").get(productId);
-        if (!product) {
-            const error = new Error("One or more selected products are no longer available.");
-            error.statusCode = 400;
-            throw error;
-        }
-        subtotal += product.price * quantity;
-        items.push({ ...product, quantity });
-    }
-
-    const shipping = subtotal >= freeShippingThreshold ? 0 : standardShipping;
-    const total = subtotal + shipping;
     const reference = `SH-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
     const createdAt = new Date().toISOString();
     database.exec("BEGIN IMMEDIATE");
     try {
+        const items = [];
+        let subtotal = 0;
+        const getProduct = database.prepare("SELECT id, name, price, stock FROM products WHERE id = ?");
+        const reserveStock = database.prepare("UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?");
+        for (const [productId, quantity] of validated.quantities) {
+            const product = getProduct.get(productId);
+            if (!product) {
+                const error = new Error("One or more selected products are no longer available.");
+                error.statusCode = 400;
+                throw error;
+            }
+            if (Number(reserveStock.run(quantity, productId, quantity).changes) !== 1) {
+                const error = new Error(`${product.name} does not have enough stock.`);
+                error.statusCode = 409;
+                throw error;
+            }
+            subtotal += product.price * quantity;
+            items.push({ ...product, quantity });
+        }
+        const shipping = subtotal >= freeShippingThreshold ? 0 : standardShipping;
+        const total = subtotal + shipping;
+        const status = validated.payment === "cod" ? "PROCESSING" : "PENDING_PAYMENT";
         const result = database.prepare(`
             INSERT INTO orders (
                 reference, user_id, customer_name, customer_phone, address, city,
@@ -551,7 +578,7 @@ function createOrder(request, response) {
             subtotal,
             shipping,
             total,
-            validated.payment === "cod" ? "PROCESSING" : "PENDING_PAYMENT",
+            status,
             createdAt
         );
 
@@ -563,24 +590,14 @@ function createOrder(request, response) {
             insertOrderItem.run(Number(result.lastInsertRowid), item.id, item.name, item.price, item.quantity);
         }
         database.exec("COMMIT");
+        response.status(201).json({ order: { reference, status, subtotal, shipping, total, createdAt } });
     } catch (error) {
         database.exec("ROLLBACK");
         throw error;
     }
-
-    response.status(201).json({
-        order: {
-            reference,
-            status: validated.payment === "cod" ? "PROCESSING" : "PENDING_PAYMENT",
-            subtotal,
-            shipping,
-            total,
-            createdAt
-        }
-    });
 }
 
-function getOrderHistory(userId) {
+function getOrders(userId) {
     const orders = database.prepare(`
         SELECT id, reference, customer_name AS customerName, payment_method AS payment,
             subtotal, shipping, total, status, created_at AS createdAt,
@@ -589,9 +606,9 @@ function getOrderHistory(userId) {
             estimated_delivery_at AS estimatedDeliveryAt,
             address, city, postal_code AS postalCode, customer_phone AS customerPhone, note
         FROM orders
-        WHERE user_id = ?
+        ${userId === undefined ? "" : "WHERE user_id = ?"}
         ORDER BY created_at DESC
-    `).all(userId);
+    `).all(...(userId === undefined ? [] : [userId]));
     const getItems = database.prepare(`
         SELECT order_items.product_id AS productId, order_items.product_name AS name,
             order_items.unit_price AS unitPrice, order_items.quantity,
@@ -603,14 +620,43 @@ function getOrderHistory(userId) {
     return orders.map(order => ({ ...order, items: getItems.all(order.id) }));
 }
 
-const orderTransitions = {
+function getOrderHistory(userId) {
+    return getOrders(userId);
+}
+
+const customerTransitions = {
     PENDING_PAYMENT: ["PROCESSING", "CANCELLED"],
-    PAID: ["PROCESSING", "CANCELLED"],
-    PROCESSING: ["SHIPPED", "CANCELLED"],
-    SHIPPED: ["COMPLETED"],
-    IN_TRANSIT: ["COMPLETED"],
-    DELIVERED: ["COMPLETED"]
+    SHIPPED: ["COMPLETED"], IN_TRANSIT: ["COMPLETED"], DELIVERED: ["COMPLETED"]
 };
+const adminTransitions = {
+    PENDING_PAYMENT: ["PROCESSING", "CANCELLED"], PAID: ["PROCESSING", "CANCELLED"],
+    PROCESSING: ["SHIPPED", "CANCELLED"]
+};
+
+function transitionOrder(order, status, body) {
+    const now = new Date().toISOString();
+    const courier = status === "SHIPPED" ? normalizeText(body.courier, 80) || "Sho Shop Delivery" : "";
+    const trackingNumber = status === "SHIPPED" ? normalizeText(body.trackingNumber, 100) : "";
+    const estimatedDeliveryAt = status === "SHIPPED" ? normalizeText(body.estimatedDeliveryAt, 40) : "";
+    database.exec("BEGIN IMMEDIATE");
+    try {
+        if (status === "CANCELLED") {
+            const restore = database.prepare("UPDATE products SET stock = stock + ? WHERE id = ?");
+            const items = database.prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?").all(order.id);
+            for (const item of items) restore.run(item.quantity, item.product_id);
+        }
+        database.prepare(`UPDATE orders SET status = ?,
+            paid_at = CASE WHEN ? = 'PROCESSING' AND paid_at IS NULL THEN ? ELSE paid_at END,
+            shipped_at = CASE WHEN ? = 'SHIPPED' THEN ? ELSE shipped_at END,
+            completed_at = CASE WHEN ? = 'COMPLETED' THEN ? ELSE completed_at END,
+            courier = CASE WHEN ? = 'SHIPPED' THEN ? ELSE courier END,
+            tracking_number = CASE WHEN ? = 'SHIPPED' THEN ? ELSE tracking_number END,
+            estimated_delivery_at = CASE WHEN ? = 'SHIPPED' THEN ? ELSE estimated_delivery_at END
+            WHERE id = ?`).run(status, status, now, status, now, status, now, status, courier,
+            status, trackingNumber, status, estimatedDeliveryAt || null, order.id);
+        database.exec("COMMIT");
+    } catch (error) { database.exec("ROLLBACK"); throw error; }
+}
 
 function updateOrderStatus(request, response) {
     const user = requireAuthenticatedUser(request, response);
@@ -622,23 +668,11 @@ function updateOrderStatus(request, response) {
         response.status(404).json({ error: "Order not found." });
         return;
     }
-    if (!orderTransitions[order.status] || !orderTransitions[order.status].includes(status)) {
+    if (!customerTransitions[order.status] || !customerTransitions[order.status].includes(status)) {
         response.status(409).json({ error: "This order status transition is not allowed." });
         return;
     }
-    const now = new Date().toISOString();
-    const courier = status === "SHIPPED" ? normalizeText(request.body.courier, 80) || "Sho Shop Delivery" : "";
-    const trackingNumber = status === "SHIPPED" ? normalizeText(request.body.trackingNumber, 100) : "";
-    const estimatedDeliveryAt = status === "SHIPPED" ? normalizeText(request.body.estimatedDeliveryAt, 40) : "";
-    database.prepare(`UPDATE orders SET status = ?,
-        paid_at = CASE WHEN ? = 'PROCESSING' AND paid_at IS NULL THEN ? ELSE paid_at END,
-        shipped_at = CASE WHEN ? = 'SHIPPED' THEN ? ELSE shipped_at END,
-        completed_at = CASE WHEN ? = 'COMPLETED' THEN ? ELSE completed_at END,
-        courier = CASE WHEN ? = 'SHIPPED' THEN ? ELSE courier END,
-        tracking_number = CASE WHEN ? = 'SHIPPED' THEN ? ELSE tracking_number END,
-        estimated_delivery_at = CASE WHEN ? = 'SHIPPED' THEN ? ELSE estimated_delivery_at END
-        WHERE id = ?`).run(status, status, now, status, now, status, now, status, courier,
-        status, trackingNumber, status, estimatedDeliveryAt || null, order.id);
+    transitionOrder(order, status, request.body);
     response.json({ order: getOrderHistory(user.id).find(item => item.id === order.id) });
 }
 
@@ -668,6 +702,36 @@ app.get("/api/orders", (request, response) => {
 });
 
 app.patch("/api/orders/:reference/status", updateOrderStatus);
+
+app.get("/api/admin/orders", (request, response) => {
+    if (!requireAdminUser(request, response)) return;
+    response.json({ orders: getOrders() });
+});
+
+app.get("/api/admin/summary", (request, response) => {
+    if (!requireAdminUser(request, response)) return;
+    const summary = database.prepare(`SELECT
+        COUNT(*) AS totalOrders,
+        SUM(CASE WHEN status = 'PENDING_PAYMENT' THEN 1 ELSE 0 END) AS pendingPayments,
+        SUM(CASE WHEN status IN ('PAID', 'PROCESSING') THEN 1 ELSE 0 END) AS awaitingShipment,
+        SUM(CASE WHEN status IN ('SHIPPED', 'IN_TRANSIT') THEN 1 ELSE 0 END) AS inTransit,
+        SUM(CASE WHEN status IN ('COMPLETED', 'DELIVERED') THEN 1 ELSE 0 END) AS completed,
+        COALESCE(SUM(CASE WHEN status NOT IN ('PENDING_PAYMENT', 'CANCELLED', 'REFUNDED') THEN total ELSE 0 END), 0) AS revenue
+        FROM orders`).get();
+    response.json({ summary });
+});
+
+app.patch("/api/admin/orders/:reference/status", (request, response) => {
+    if (!requireAdminUser(request, response)) return;
+    const status = normalizeText(request.body.status, 30).toUpperCase();
+    const order = database.prepare("SELECT id, status FROM orders WHERE reference = ?").get(request.params.reference);
+    if (!order) return response.status(404).json({ error: "Order not found." });
+    if (!adminTransitions[order.status] || !adminTransitions[order.status].includes(status)) {
+        return response.status(409).json({ error: "This seller status transition is not allowed." });
+    }
+    transitionOrder(order, status, request.body);
+    response.json({ order: getOrders().find(item => item.id === order.id) });
+});
 
 app.post("/api/orders", createOrder);
 

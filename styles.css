@@ -74,6 +74,10 @@ button {
 .orders-heading p { margin: 0; color: var(--muted); font-size: 13px; }
 .orders-feedback, .orders-empty { padding: 46px 24px; border: 1px solid var(--line); border-radius: 14px; background: #fff; color: var(--muted); text-align: center; }
 .orders-error { color: #a6335e; }
+.admin-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+.admin-stats > div { min-height: 78px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.admin-stats strong { color: var(--pink-deep); font: 500 21px Georgia, serif; }.admin-stats span { color: var(--muted); font-size: 10px; }
+.admin-controls { margin-bottom: 16px; display: grid; grid-template-columns: 1fr 180px; gap: 10px; }.admin-controls input,.admin-controls select { min-height: 40px; padding: 8px 11px; border: 1px solid #ecdee4; border-radius: 8px; background:#fff; color:#493a42; font-size:12px; }
 .order-tabs { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 18px; border-bottom: 1px solid var(--line); }
 .order-tab { min-height: 48px; padding: 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #84777e; cursor: pointer; font-size: 12px; font-weight: 650; }
 .order-tab.is-active { border-color: var(--pink); color: var(--pink-deep); }
@@ -1537,6 +1541,8 @@ dialog::backdrop {
     font-weight: 750;
 }
 
+.detail-stock { margin: -9px 0 15px; color: var(--green); font-size: 11px; font-weight: 650; }
+
 .detail-description {
     color: #7d7076;
     font-size: 12px;
@@ -1974,6 +1980,8 @@ dialog::backdrop {
 }
 
 @media (max-width: 700px) {
+    .admin-stats { grid-template-columns: repeat(2, 1fr); }
+    .admin-controls { grid-template-columns: 1fr; }
     .orders-shell { width: calc(100% - 28px); padding-top: 32px; }
     .orders-heading { align-items: flex-start; flex-direction: column; gap: 10px; }
     .orders-heading h1 { font-size: 29px; }

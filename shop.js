@@ -19,6 +19,7 @@ const checkoutForm = document.getElementById("checkout-form");
 const productDialog = document.getElementById("product-dialog");
 const accountLink = document.querySelector(".account-link");
 const logoutButton = document.getElementById("logout-button");
+const adminLink = document.getElementById("admin-link");
 
 let products = [];
 let productsLoaded = false;
@@ -228,8 +229,13 @@ function addToCart(productId, quantity) {
         return;
     }
 
-    const previousCart = cart.map(item => ({ ...item }));
     const existing = cart.find(item => item.id === productId);
+    const currentQuantity = existing ? existing.quantity : 0;
+    if (currentQuantity + quantity > product.stock) {
+        showToast(`${product.name}: stok tersedia ${product.stock}.`);
+        return;
+    }
+    const previousCart = cart.map(item => ({ ...item }));
     if (existing) {
         existing.quantity += quantity;
     } else {
@@ -251,6 +257,11 @@ function changeQuantity(productId, change) {
         return;
     }
 
+    const product = getProduct(productId);
+    if (change > 0 && product && item.quantity + change > product.stock) {
+        showToast(`${product.name}: stok tersedia ${product.stock}.`);
+        return;
+    }
     const previousCart = cart.map(cartItem => ({ ...cartItem }));
     item.quantity += change;
     if (item.quantity <= 0) {
@@ -340,6 +351,7 @@ function renderProductDetails(productId) {
                 <h2>${product.name}</h2>
                 <p class="detail-size">${product.size}</p>
                 <p class="detail-price">${formatPrice(product.price)}</p>
+                <p class="detail-stock">Stok tersedia: ${product.stock}</p>
                 <p class="detail-description">${productDescription(product)}</p>
                 <ul class="detail-highlights">${productHighlights(product).map(item => `<li>${item}</li>`).join("")}</ul>
                 <div class="detail-actions">
@@ -384,11 +396,13 @@ function updateAccountDisplay() {
         accountLink.href = "orders.html";
         accountLink.setAttribute("aria-label", t("account.greeting", { name: currentUser.name }));
         logoutButton.hidden = false;
+        adminLink.hidden = currentUser.role !== "admin";
     } else {
         label.textContent = t("account.login");
         accountLink.href = "login.html";
         accountLink.setAttribute("aria-label", t("account.aria"));
         logoutButton.hidden = true;
+        adminLink.hidden = true;
     }
 }
 
@@ -578,7 +592,8 @@ cartDialog.addEventListener("click", event => {
 document.getElementById("product-detail").addEventListener("click", event => {
     const quantityButton = event.target.closest("[data-detail-quantity]");
     if (quantityButton) {
-        detailQuantity = Math.max(1, detailQuantity + Number(quantityButton.dataset.detailQuantity));
+        const product = getProduct(activeProductId);
+        detailQuantity = Math.min(product.stock, Math.max(1, detailQuantity + Number(quantityButton.dataset.detailQuantity)));
         document.getElementById("detail-quantity").textContent = String(detailQuantity);
         return;
     }
