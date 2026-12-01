@@ -7,7 +7,8 @@ Sho Shop is a demo online storefront for skincare and makeup products. It featur
 - **Product catalog** — search, category filters, sorting, and product details.
 - **Shopping bag** — add products and adjust quantities; bag contents are stored in the browser.
 - **Checkout** — place orders as a guest or registered user; the server recalculates shipping and totals.
-- **User accounts** — register, sign in, sign out, and view order history while signed in.
+- **User accounts** — register, sign in, sign out, and manage personal orders while signed in.
+- **My Orders** — live unpaid, processing, delivery, and completed order views with protected status transitions and detail timelines.
 - **Bilingual interface** — switch between Indonesian and English; the selected language is stored in the browser.
 - **Data persistence** — products, users, sessions, orders, and order items are stored in SQLite.
 - **Responsive layout** — storefront, sign-in, and registration pages support desktop and mobile screens.
@@ -65,7 +66,8 @@ All endpoints return JSON except the logout endpoint, which returns an empty res
 | `POST` | `/api/auth/login` | Sign in to an account |
 | `POST` | `/api/auth/logout` | End the current session |
 | `GET` | `/api/orders` | Retrieve order history for the signed-in user |
-| `POST` | `/api/orders` | Create an order; guests are also supported |
+| `POST` | `/api/orders` | Create an order for the signed-in account |
+| `PATCH` | `/api/orders/:reference/status` | Move the signed-in user's order through a valid lifecycle transition |
 
 Example request body for creating an order:
 
@@ -91,9 +93,15 @@ Example request body for creating an order:
 
 Supported `payment` values: `cod`, `bank_transfer`, and `qris`.
 
+## Order lifecycle
+
+New bank-transfer and QRIS demo orders begin as `PENDING_PAYMENT`; COD orders begin as `PROCESSING`. The My Orders view maps `PENDING_PAYMENT` to **Belum Bayar**, `PAID`/`PROCESSING` to **Perlu Dikirim**, `SHIPPED`/`IN_TRANSIT` to **Sedang Diperjalanan**, and `COMPLETED`/`DELIVERED` to **Selesai**. Cancelled and refunded orders are excluded from these views.
+
+The status endpoint accepts only validated next states: pending payment to processing/cancelled; processing to shipped/cancelled; shipped/in-transit/delivered to completed. Shipping updates may include `courier`, `trackingNumber`, and `estimatedDeliveryAt`. The order must belong to the authenticated account.
+
 ## Database and account security
 
-The database automatically creates the `products`, `users`, `sessions`, `orders`, and `order_items` tables. Product prices are retrieved from the database when an order is placed, so the server does not trust prices sent by the browser when calculating the subtotal, shipping, or total. Demo shipping is Rp15,000 and is free for subtotals of Rp250,000 or more.
+The database automatically creates the `products`, `users`, `sessions`, `orders`, and `order_items` tables. Existing databases are migrated in place to add payment, shipping, completion, courier, tracking, and estimated-delivery fields. Product prices are retrieved from the database when an order is placed, so the server does not trust prices sent by the browser when calculating the subtotal, shipping, or total. Demo shipping is Rp15,000 and is free for subtotals of Rp250,000 or more.
 
 Account passwords are stored as salted scrypt hashes. Sessions use an `HttpOnly` cookie. The local database file is stored in `data/` and is ignored by Git.
 

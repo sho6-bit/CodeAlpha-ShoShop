@@ -65,6 +65,35 @@ button {
     background: #fff;
 }
 
+.orders-page { background: var(--pink-pale); }
+.orders-header { background: #fff; border-bottom: 1px solid var(--line); }
+.orders-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 18px; color: #765c68; font-size: 12px; }
+.orders-shell { width: min(940px, calc(100% - 40px)); margin: 0 auto; padding: 52px 0 70px; }
+.orders-heading { margin-bottom: 28px; display: flex; justify-content: space-between; align-items: end; gap: 20px; }
+.orders-heading h1 { margin: 5px 0 8px; color: #493840; font: 500 34px Georgia, serif; }
+.orders-heading p { margin: 0; color: var(--muted); font-size: 13px; }
+.orders-feedback, .orders-empty { padding: 46px 24px; border: 1px solid var(--line); border-radius: 14px; background: #fff; color: var(--muted); text-align: center; }
+.orders-error { color: #a6335e; }
+.order-tabs { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 18px; border-bottom: 1px solid var(--line); }
+.order-tab { min-height: 48px; padding: 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #84777e; cursor: pointer; font-size: 12px; font-weight: 650; }
+.order-tab.is-active { border-color: var(--pink); color: var(--pink-deep); }
+.order-tab span { display: inline-grid; min-width: 18px; min-height: 18px; place-items: center; margin-left: 4px; border-radius: 20px; background: var(--pink-soft); font-size: 10px; }
+.orders-list { display: grid; gap: 14px; }
+.order-card { padding: 19px 21px; border: 1px solid var(--line); border-radius: 13px; background: #fff; box-shadow: 0 5px 17px rgb(115 66 86 / 4%); }
+.order-card-top, .order-card-actions, .detail-section p { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.order-card-top > strong { color: #53404a; font-size: 13px; }
+.order-date { margin: 6px 0 14px; color: #96878e; font-size: 11px; }
+.order-status { display: inline-block; padding: 5px 8px; border-radius: 99px; font-size: 10px; font-weight: 700; }
+.status-unpaid { background: #fff0d7; color: #a66a10; }.status-toship { background: #e9f0ff; color: #3c62a4; }.status-transit { background: #e6f5f6; color: #287278; }.status-completed { background: #e7f2e9; color: #477553; }
+.order-card-product { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 12px; }
+.order-product-placeholder { width: 44px; height: 52px; display: grid; place-items: center; border-radius: 8px; background: #f9e5ec; color: var(--pink); }
+.order-product-visual { width: 44px; height: 52px; display: grid; place-items: center; overflow: hidden; border-radius: 8px; background: #f9e5ec; }
+.order-product-visual .product-pack { transform: scale(.28); }
+.order-card-product strong { color: #59464f; font-size: 12px; }.order-card-product p, .order-card-product small { margin: 5px 0 0; color: var(--muted); font-size: 11px; }.order-card-product small { color: #4e8487; }
+.order-card-actions { margin-top: 16px; justify-content: flex-end; flex-wrap: wrap; }.order-card-actions button { min-height: 35px; padding: 0 13px; font-size: 11px; }.secondary-button { border: 1px solid #ead6de; border-radius: 999px; background: #fff; color: #725966; cursor: pointer; }.danger-button { border: 0; background: transparent; color: #af617a; cursor: pointer; font-size: 11px; }
+.orders-empty > div { margin-bottom: 10px; color: var(--pink); font-size: 34px; }.orders-empty h2 { margin: 0; color: #573f4b; font: 500 23px Georgia, serif; }.orders-empty p { margin: 9px auto 19px; max-width: 400px; font-size: 12px; line-height: 1.6; }.orders-empty .primary-button { display: inline-flex; align-items: center; text-decoration: none; }
+.order-detail-dialog { position: relative; width: min(560px, calc(100% - 28px)); max-height: calc(100% - 28px); margin: auto; padding: 30px; overflow: auto; border: 0; border-radius: 16px; background: #fff; color: var(--ink); }.order-detail-dialog::backdrop { background: rgb(52 43 48 / 40%); }.order-detail-dialog h2 { margin: 6px 0 12px; color: #493840; font: 500 25px Georgia, serif; }.detail-section { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }.detail-section h3 { margin: 0 0 10px; color: #654c58; font-size: 12px; }.detail-section p { margin: 8px 0; color: #70636a; font-size: 12px; line-height: 1.5; }.detail-section p span { text-align: right; }.detail-total { color: var(--pink-deep) !important; font-weight: 700; }.order-timeline { margin: 0; padding: 0; list-style: none; }.order-timeline li { position: relative; min-height: 42px; padding-left: 25px; color: #9b8d93; font-size: 11px; }.order-timeline li::before { position: absolute; left: 0; top: 3px; width: 10px; height: 10px; border: 2px solid #e3d4da; border-radius: 50%; content: ""; }.order-timeline li::after { position: absolute; left: 6px; top: 15px; width: 2px; height: 25px; background: #eadde3; content: ""; }.order-timeline li:last-child::after { display: none; }.order-timeline li.done { color: #5d5260; }.order-timeline li.done::before { border-color: var(--pink); background: var(--pink); }.order-timeline span { display: block; margin-top: 3px; color: #9c8d94; }
+
 .announcement-bar {
     min-height: 34px;
     padding: 8px 18px;
@@ -1696,6 +1725,17 @@ dialog::backdrop {
     margin-top: 17px;
 }
 
+.order-view-link {
+    width: 100%;
+    min-height: 42px;
+    margin-top: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    font-size: 12px;
+}
+
 .toast {
     position: fixed;
     z-index: 100;
@@ -1934,6 +1974,14 @@ dialog::backdrop {
 }
 
 @media (max-width: 700px) {
+    .orders-shell { width: calc(100% - 28px); padding-top: 32px; }
+    .orders-heading { align-items: flex-start; flex-direction: column; gap: 10px; }
+    .orders-heading h1 { font-size: 29px; }
+    .orders-header-actions { gap: 12px; font-size: 11px; }
+    .order-tab { font-size: 10px; line-height: 1.25; }
+    .order-card { padding: 16px; }
+    .order-card-actions { justify-content: stretch; }
+    .order-card-actions .primary-button, .order-card-actions .secondary-button { flex: 1; }
     .header-main,
     .site-nav,
     .hero,

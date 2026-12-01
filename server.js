@@ -89,6 +89,38 @@ database.exec(`
     CREATE INDEX IF NOT EXISTS orders_user_id_created_at_idx ON orders(user_id, created_at);
 `);
 
+// Kept here (rather than in a destructive schema reset) so existing local stores
+// receive the order-management fields when the server is next started.
+function addColumnIfMissing(table, column, definition) {
+    const columns = database.prepare(`PRAGMA table_info(${table})`).all();
+    if (!columns.some(item => item.name === column)) {
+        database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+}
+
+addColumnIfMissing("orders", "paid_at", "TEXT");
+addColumnIfMissing("orders", "shipped_at", "TEXT");
+addColumnIfMissing("orders", "completed_at", "TEXT");
+addColumnIfMissing("orders", "courier", "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing("orders", "tracking_number", "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing("orders", "estimated_delivery_at", "TEXT");
+
+function migrateLegacyOrderStatuses() {
+    // In the original checkout flow, "received" meant that Sho Shop had
+    // recorded the order; it did not mean delivery was received by the buyer.
+    // Updating only that legacy value makes this safe to run at every startup.
+    database.exec("BEGIN IMMEDIATE");
+    try {
+        database.prepare("UPDATE orders SET status = 'PROCESSING' WHERE status = 'received'").run();
+        database.exec("COMMIT");
+    } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+    }
+}
+
+migrateLegacyOrderStatuses();
+
 const seedProducts = [
     {
         id: "dew-diary-cleanser",
@@ -474,6 +506,12 @@ function validateOrderBody(body) {
 }
 
 function createOrder(request, response) {
+    // Orders shown in My Orders are account-owned records.  Do not create an
+    // unowned guest order here: it can never be retrieved by that screen.
+    const user = requireAuthenticatedUser(request, response);
+    if (!user) {
+        return;
+    }
     const validated = validateOrderBody(request.body);
     const items = [];
     let subtotal = 0;
@@ -493,8 +531,6 @@ function createOrder(request, response) {
     const total = subtotal + shipping;
     const reference = `SH-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
     const createdAt = new Date().toISOString();
-    const user = getAuthenticatedUser(request);
-
     database.exec("BEGIN IMMEDIATE");
     try {
         const result = database.prepare(`
@@ -504,7 +540,7 @@ function createOrder(request, response) {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             reference,
-            user ? user.id : null,
+            user.id,
             validated.customer.name,
             validated.customer.phone,
             validated.customer.address,
@@ -515,7 +551,7 @@ function createOrder(request, response) {
             subtotal,
             shipping,
             total,
-            "received",
+            validated.payment === "cod" ? "PROCESSING" : "PENDING_PAYMENT",
             createdAt
         );
 
@@ -533,23 +569,77 @@ function createOrder(request, response) {
     }
 
     response.status(201).json({
-        order: { reference, status: "received", subtotal, shipping, total, createdAt }
+        order: {
+            reference,
+            status: validated.payment === "cod" ? "PROCESSING" : "PENDING_PAYMENT",
+            subtotal,
+            shipping,
+            total,
+            createdAt
+        }
     });
 }
 
 function getOrderHistory(userId) {
     const orders = database.prepare(`
         SELECT id, reference, customer_name AS customerName, payment_method AS payment,
-            subtotal, shipping, total, status, created_at AS createdAt
+            subtotal, shipping, total, status, created_at AS createdAt,
+            paid_at AS paidAt, shipped_at AS shippedAt, completed_at AS completedAt,
+            courier, tracking_number AS trackingNumber,
+            estimated_delivery_at AS estimatedDeliveryAt,
+            address, city, postal_code AS postalCode, customer_phone AS customerPhone, note
         FROM orders
         WHERE user_id = ?
         ORDER BY created_at DESC
     `).all(userId);
     const getItems = database.prepare(`
-        SELECT product_id AS productId, product_name AS name, unit_price AS unitPrice, quantity
-        FROM order_items WHERE order_id = ?
+        SELECT order_items.product_id AS productId, order_items.product_name AS name,
+            order_items.unit_price AS unitPrice, order_items.quantity,
+            products.brand, products.label, products.size, products.art, products.packaging
+        FROM order_items
+        LEFT JOIN products ON products.id = order_items.product_id
+        WHERE order_items.order_id = ?
     `);
     return orders.map(order => ({ ...order, items: getItems.all(order.id) }));
+}
+
+const orderTransitions = {
+    PENDING_PAYMENT: ["PROCESSING", "CANCELLED"],
+    PAID: ["PROCESSING", "CANCELLED"],
+    PROCESSING: ["SHIPPED", "CANCELLED"],
+    SHIPPED: ["COMPLETED"],
+    IN_TRANSIT: ["COMPLETED"],
+    DELIVERED: ["COMPLETED"]
+};
+
+function updateOrderStatus(request, response) {
+    const user = requireAuthenticatedUser(request, response);
+    if (!user) return;
+    const status = normalizeText(request.body.status, 30).toUpperCase();
+    const order = database.prepare("SELECT id, status FROM orders WHERE reference = ? AND user_id = ?")
+        .get(request.params.reference, user.id);
+    if (!order) {
+        response.status(404).json({ error: "Order not found." });
+        return;
+    }
+    if (!orderTransitions[order.status] || !orderTransitions[order.status].includes(status)) {
+        response.status(409).json({ error: "This order status transition is not allowed." });
+        return;
+    }
+    const now = new Date().toISOString();
+    const courier = status === "SHIPPED" ? normalizeText(request.body.courier, 80) || "Sho Shop Delivery" : "";
+    const trackingNumber = status === "SHIPPED" ? normalizeText(request.body.trackingNumber, 100) : "";
+    const estimatedDeliveryAt = status === "SHIPPED" ? normalizeText(request.body.estimatedDeliveryAt, 40) : "";
+    database.prepare(`UPDATE orders SET status = ?,
+        paid_at = CASE WHEN ? = 'PROCESSING' AND paid_at IS NULL THEN ? ELSE paid_at END,
+        shipped_at = CASE WHEN ? = 'SHIPPED' THEN ? ELSE shipped_at END,
+        completed_at = CASE WHEN ? = 'COMPLETED' THEN ? ELSE completed_at END,
+        courier = CASE WHEN ? = 'SHIPPED' THEN ? ELSE courier END,
+        tracking_number = CASE WHEN ? = 'SHIPPED' THEN ? ELSE tracking_number END,
+        estimated_delivery_at = CASE WHEN ? = 'SHIPPED' THEN ? ELSE estimated_delivery_at END
+        WHERE id = ?`).run(status, status, now, status, now, status, now, status, courier,
+        status, trackingNumber, status, estimatedDeliveryAt || null, order.id);
+    response.json({ order: getOrderHistory(user.id).find(item => item.id === order.id) });
 }
 
 app.get("/api/products", (request, response) => {
@@ -576,6 +666,8 @@ app.get("/api/orders", (request, response) => {
     }
     response.json({ orders: getOrderHistory(user.id) });
 });
+
+app.patch("/api/orders/:reference/status", updateOrderStatus);
 
 app.post("/api/orders", createOrder);
 

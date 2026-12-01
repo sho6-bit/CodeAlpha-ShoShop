@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Kelola pesanan Sho Shop Anda.">
+    <title>Pesanan Saya — Sho Shop</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="orders.js" defer></script>
+</head>
+<body class="orders-page">
+    <header class="site-header orders-header">
+        <div class="header-main">
+            <a class="brand" href="index.html" aria-label="Kembali ke Sho Shop"><span class="brand-mark">s</span><span>sho<span class="brand-accent">shop</span></span></a>
+            <div class="orders-header-actions"><a href="index.html">Lanjut belanja</a><button id="orders-logout" class="logout-button" type="button">Keluar</button></div>
+        </div>
+    </header>
+    <main class="orders-shell">
+        <p class="eyebrow">SHO SHOP ACCOUNT</p>
+        <div class="orders-heading"><div><h1>Pesanan Saya</h1><p id="orders-greeting">Kelola pesanan dan pengirimanmu di satu tempat.</p></div><a class="text-button" href="index.html#products">Belanja lagi →</a></div>
+        <div id="orders-loading" class="orders-feedback">Memuat pesananmu…</div>
+        <div id="orders-error" class="orders-feedback orders-error" hidden></div>
+        <section id="orders-content" hidden>
+            <div class="order-tabs" role="tablist" aria-label="Kategori pesanan">
+                <button role="tab" class="order-tab is-active" data-category="unpaid">Belum Bayar <span></span></button>
+                <button role="tab" class="order-tab" data-category="toship">Perlu Dikirim <span></span></button>
+                <button role="tab" class="order-tab" data-category="transit">Sedang Diperjalanan <span></span></button>
+                <button role="tab" class="order-tab" data-category="completed">Selesai <span></span></button>
+            </div>
+            <div id="orders-list" class="orders-list" aria-live="polite"></div>
+        </section>
+    </main>
+    <dialog id="order-detail-dialog" class="order-detail-dialog" aria-labelledby="order-detail-title"><button class="icon-button dialog-close" data-close-order-detail type="button">×</button><div id="order-detail"></div></dialog>
+</body>
+</html>

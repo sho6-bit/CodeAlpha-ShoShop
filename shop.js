@@ -381,7 +381,7 @@ function updateAccountDisplay() {
     const label = accountLink.querySelector("span");
     if (currentUser) {
         label.textContent = t("account.greeting", { name: currentUser.name });
-        accountLink.href = "#products";
+        accountLink.href = "orders.html";
         accountLink.setAttribute("aria-label", t("account.greeting", { name: currentUser.name }));
         logoutButton.hidden = false;
     } else {
@@ -441,6 +441,23 @@ async function submitOrder(event) {
         return;
     }
 
+    // The server enforces this too. Checking here avoids collecting a valid
+    // checkout only to create an order that has no account owner.
+    if (!currentUser) {
+        try {
+            const session = await apiRequest("/api/auth/me");
+            currentUser = session.user;
+            updateAccountDisplay();
+        } catch (error) {
+            console.error("Could not verify the checkout account.", error);
+        }
+    }
+    if (!currentUser) {
+        showToast(t("toast.order.login"));
+        window.setTimeout(() => window.location.assign("login.html"), 900);
+        return;
+    }
+
     if (!checkoutForm.reportValidity()) {
         return;
     }
@@ -482,9 +499,17 @@ async function submitOrder(event) {
         checkoutDialog.close();
         document.getElementById("order-number").textContent = result.order.reference;
         document.getElementById("order-total").textContent = formatPrice(result.order.total);
+        document.getElementById("view-order-link").href = `orders.html?order=${encodeURIComponent(result.order.reference)}`;
         openDialog(document.getElementById("order-dialog"));
     } catch (error) {
         console.error("Could not create Sho Shop order.", error);
+        if (error.status === 401) {
+            currentUser = null;
+            updateAccountDisplay();
+            showToast(t("toast.order.login"));
+            window.setTimeout(() => window.location.assign("login.html"), 900);
+            return;
+        }
         showToast(t("toast.order.error"));
     } finally {
         submitButton.disabled = false;
